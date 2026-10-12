@@ -693,8 +693,17 @@ body.privacy .money { filter: blur(7px); user-select: none; }
       <div id="runplan-result"></div>
     </div>
     <div class="card">
-      <div class="card-title">② 貼り付け・③ 結果</div>
-      <div class="empty">AIが返したJSONの取り込み（検証・予定への反映・メール報告）は、取り込み処理の実装後にここに出ます。</div>
+      <div class="card-title">② AIの出力を貼る</div>
+      <textarea id="import-json" rows="7" placeholder="AIが返したJSONをここに貼る" style="width:100%; padding:10px 12px; border-radius:10px; background:var(--surface-2); border:1px solid var(--line); color:var(--text); font-family:monospace; font-size:12px; resize:vertical;"></textarea>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn btn-accent" id="import-run-btn" onclick="submitImport()">検証して取り込む</button>
+      </div>
+      <div class="empty">1行でもエラーがあれば、予定には何も登録しません。</div>
+    </div>
+    <div class="card" id="import-result-card" style="display:none">
+      <div class="card-title">③ 結果</div>
+      <div id="import-result"></div>
+      <div id="import-progress"></div>
     </div>
   </div>
 
@@ -1518,11 +1527,11 @@ function renderRunplanSettings_(s) {
   var g = s.goal;
   document.getElementById('runplan-goal-line').innerHTML = g
     ? escapeHtml_(g.title) + '（' + escapeHtml_(g.raceDate) + '・あと' + g.daysToRace + '日・' + g.distanceKm + 'km'
-      + (g.targetTimeSec ? '・目標 ' + clockOf_(g.targetTimeSec) : '') + '）'
+      + (g.targetTimeSec ? '・目標 ' + clockOf_(g.targetTimeSec) + (g.targetPaceSec ? '（' + fmtPace_(g.targetPaceSec) + '/km）' : '') : '') + '）'
     : '<div class="empty">' + escapeHtml_(s.goalNote || '目標レースが未登録です') + '</div>';
   var tt = s.recentTT;
   document.getElementById('runplan-tt-current').innerHTML = tt
-    ? escapeHtml_(tt.distanceKm + 'km ' + tt.clock) + '（VDOT ' + tt.vdot + (tt.date ? '・' + escapeHtml_(tt.date) : '') + '）'
+    ? escapeHtml_(tt.distanceKm + 'km ' + tt.clock + '（' + fmtPace_(tt.timeSec / tt.distanceKm) + '/km）') + '（VDOT ' + tt.vdot + (tt.date ? '・' + escapeHtml_(tt.date) : '') + '）'
     : '<div class="empty">未登録です。直近のレースやTTの結果を入れてください（未登録でも、デイリーログのVO2maxがあればそれを使います）</div>';
   renderDowChips_('runplan-run-days', s.schedule.weekdayRunDays, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
   renderDowChips_('runplan-rest-days', s.schedule.restDays, DOW_ORDER_);
@@ -1619,7 +1628,7 @@ function renderRunplanResult_(r) {
 
   var rows = [];
   rows.push(['目標', inp.goal.title + '（' + inp.goal.raceDate + '・' + inp.goal.distanceKm + 'km'
-    + (inp.goal.targetTimeSec ? '・' + clockOf_(inp.goal.targetTimeSec) : '') + '）']);
+    + (inp.goal.targetTimeSec ? '・' + clockOf_(inp.goal.targetTimeSec) + (inp.goal.targetPaceSec ? '（' + fmtPace_(inp.goal.targetPaceSec) + '/km）' : '') : '') + '）']);
   rows.push(['実力', 'VDOT ' + inp.fitness.vdot + '（' + inp.fitness.source + '）']);
   var wp = inp.block.weekPlans.map(function (w) {
     return w.weeklyKm + 'km' + (w.isDeload ? '(回復)' : '');
@@ -1687,6 +1696,105 @@ function pickImportKind_(kind) {
     ? '目標レースと実力、カレンダーの予定から、次の4週間の練習を組むための指示文を作ります。'
     : 'ラン以外の予定を、取り込める形のJSONに直してもらうための指示文を作ります。';
   document.getElementById('runplan-result').innerHTML = '';
+}
+
+var importBatchId_ = null;
+var importPollTimer_ = null;
+
+function submitImport() {
+  var text = document.getElementById('import-json').value.trim();
+  var card = document.getElementById('import-result-card');
+  var out = document.getElementById('import-result');
+  var prog = document.getElementById('import-progress');
+  var btn = document.getElementById('import-run-btn');
+  card.style.display = '';
+  prog.innerHTML = '';
+  if (importPollTimer_) { clearTimeout(importPollTimer_); importPollTimer_ = null; }
+  if (!text) { out.innerHTML = '<div class="empty">JSONを貼ってください</div>'; return; }
+  btn.disabled = true;
+  btn.textContent = '検証中…';
+  out.innerHTML = '<div class="empty">検証しています…</div>';
+  callGas_('importPlans', [text]).then(function (r) {
+    btn.disabled = false;
+    btn.textContent = '検証して取り込む';
+    renderImportResult_(r);
+    if (r.ok && r.batchId) {
+      importBatchId_ = r.batchId;
+      pollImportStatus_(0);
+    }
+  }).catch(function (e) {
+    btn.disabled = false;
+    btn.textContent = '検証して取り込む';
+    out.innerHTML = '<div class="empty" style="color:var(--crit)">' + escapeHtml_((e && e.message) ? e.message : '取り込みに失敗しました') + '</div>';
+  });
+}
+
+function renderImportResult_(r) {
+  var out = document.getElementById('import-result');
+  var html = '';
+  var errCount = (r.rows || []).filter(function (x) { return x.errors.length; }).length;
+  if (r.topErrors && r.topErrors.length) {
+    html += r.topErrors.map(function (t) {
+      return '<div class="empty" style="color:var(--crit)">✕ ' + escapeHtml_(t) + '</div>';
+    }).join('');
+    html += '<div class="empty">取り込みを中止しました。予定には何も登録していません。</div>';
+    out.innerHTML = html;
+    return;
+  }
+  html += r.ok
+    ? '<div class="coach-text">検証OK。' + r.rows.length + '件を受け付けました。登録は裏で進みます（完了するとメールが届きます）。</div>'
+    : '<div class="coach-text" style="color:var(--crit)">エラーが ' + errCount + ' 行あるため、取り込みを中止しました。予定には何も登録していません。</div>';
+  if (r.batchWarnings && r.batchWarnings.length) {
+    html += r.batchWarnings.map(function (w) {
+      return '<div class="empty" style="color:var(--warn)">⚠ ' + escapeHtml_(w) + '</div>';
+    }).join('');
+  }
+  var issues = (r.rows || []).filter(function (x) { return x.errors.length || x.warnings.length; });
+  issues.sort(function (a, b) { return b.errors.length - a.errors.length; });
+  html += issues.map(function (x) {
+    return '<div class="list-row"><div class="row-main">'
+      + '<div class="row-title">' + x.rowNo + '行目　' + escapeHtml_(x.date || '日付なし') + '　' + escapeHtml_(x.title || '') + '</div>'
+      + x.errors.map(function (m) { return '<div class="row-sub" style="color:var(--crit)">✕ ' + escapeHtml_(m) + '</div>'; }).join('')
+      + x.warnings.map(function (m) { return '<div class="row-sub" style="color:var(--warn)">⚠ ' + escapeHtml_(m) + '</div>'; }).join('')
+      + '</div></div>';
+  }).join('');
+  var okCount = (r.rows || []).length - issues.length;
+  if (okCount > 0) html += '<div class="empty">問題なし：' + okCount + '件</div>';
+  out.innerHTML = html;
+}
+
+function pollImportStatus_(n) {
+  var prog = document.getElementById('import-progress');
+  callGas_('getPlanImportStatus', [importBatchId_]).then(function (s) {
+    var total = s.rows.length;
+    var failed = s.rows.filter(function (x) { return x.status === 'failed'; });
+    var html = '<div class="coach-text" style="margin-top:10px">登録済み ' + s.done + ' / ' + total
+      + (s.failed ? '・失敗 ' + s.failed : '') + (s.inProgress ? '（登録中…）' : '') + '</div>';
+    if (!s.inProgress && !s.failed) html += '<div class="empty">登録が完了しました。</div>';
+    if (failed.length) {
+      html += failed.map(function (x) {
+        return '<div class="row-sub" style="color:var(--crit)">✕ ' + x.rowNo + '行目 ' + escapeHtml_(x.title) + '：' + escapeHtml_(x.message || '') + '</div>';
+      }).join('');
+      html += '<div class="btn-row" style="margin-top:10px"><button class="btn" onclick="retryImport()">失敗した行だけ再実行</button></div>';
+    }
+    prog.innerHTML = html;
+    if (s.inProgress && n < 45) {
+      importPollTimer_ = setTimeout(function () { pollImportStatus_(n + 1); }, 4000);
+    }
+  }).catch(function () {
+    prog.innerHTML = '<div class="empty">状況を取得できませんでした。結果はメールで届きます。</div>';
+  });
+}
+
+function retryImport() {
+  if (!importBatchId_) return;
+  callGas_('retryPlanImport', [importBatchId_]).then(function () {
+    document.getElementById('import-progress').innerHTML = '<div class="empty">再実行しています…</div>';
+    pollImportStatus_(0);
+  }).catch(function (e) {
+    document.getElementById('import-progress').innerHTML =
+      '<div class="empty" style="color:var(--crit)">' + escapeHtml_((e && e.message) ? e.message : '再実行に失敗しました') + '</div>';
+  });
 }
 
 function generateImportPrompt() {
