@@ -502,7 +502,11 @@ body.privacy .money { filter: blur(7px); user-select: none; }
   </div>
 
   <div class="card">
-    <button class="btn btn-accent btn-block" onclick="goTo('plan_add')">＋ 予定をまとめて追加</button>
+    <div class="card-title">予定を追加</div>
+    <div class="btn-row">
+      <button class="btn btn-accent" onclick="openPlanAdd_('single')">1件ずつ</button>
+      <button class="btn" onclick="openPlanAdd_('import')">まとめて取り込み</button>
+    </div>
   </div>
 
   <!-- 家計簿帯（今月の支出/収入/総資産＋週次/月次締め状況。reportDbは未接続のためプレースホルダ。§5⑨・§12-5） -->
@@ -630,61 +634,71 @@ body.privacy .money { filter: blur(7px); user-select: none; }
     <div id="run-plan-list"><div class="empty">読み込み中…</div></div>
   </div>
 
-  <div class="btn-row">
-    <button class="btn btn-accent btn-block" onclick="sendToBot('今日の予定は？')">予定を変更する</button>
-    <button class="btn btn-block" onclick="goTo('runplan')">練習計画（プロンプト）を作る</button>
-  </div>
-</div>
-
-<!-- ============ 練習計画（生成Aのプロンプト作成） ============ -->
-<div class="view" id="view-runplan">
-  <div class="top-nav">
-    <span class="back" onclick="goTo('run')">←</span>
-    <span class="title">練習計画</span>
-  </div>
-
   <div class="card">
-    <div class="card-title">今の実力</div>
-    <div class="coach-text" id="runplan-tt-current"><div class="empty">読み込み中…</div></div>
-    <label class="field-label">直近のレース/TTの距離（km）</label>
-    <input type="text" id="runplan-tt-dist" inputmode="decimal" placeholder="例：5、10、21.0975">
-    <label class="field-label">タイム（分:秒 または 時:分:秒）</label>
-    <input type="text" id="runplan-tt-time" inputmode="numeric" placeholder="例：21:30、1:39:59">
-    <div class="btn-row" style="margin-top:14px">
-      <button class="btn" onclick="saveRecentTT()">実力を保存</button>
+    <div class="card-title">目標と実力</div>
+    <div class="coach-text" id="runplan-goal-line"><div class="empty">読み込み中…</div></div>
+    <div class="coach-text" id="runplan-tt-current" style="margin-top:6px"></div>
+    <div class="btn-row" style="margin-top:12px">
+      <button class="btn" onclick="toggleRunplanSettings_()">実力・曜日を設定</button>
+      <button class="btn btn-accent" onclick="openPlanImport_('run')">次の4週間の計画を作る</button>
     </div>
-    <div class="empty" id="runplan-tt-status"></div>
+
+    <div id="runplan-settings" style="display:none">
+      <label class="field-label">直近のレース/TTの距離（km）</label>
+      <input type="text" id="runplan-tt-dist" inputmode="decimal" placeholder="例：5、10、21.0975">
+      <label class="field-label">タイム（分:秒 または 時:分:秒）</label>
+      <input type="text" id="runplan-tt-time" inputmode="numeric" placeholder="例：21:30、1:39:59">
+      <div class="btn-row" style="margin-top:14px">
+        <button class="btn" onclick="saveRecentTT()">実力を保存</button>
+      </div>
+      <div class="empty" id="runplan-tt-status"></div>
+
+      <label class="field-label">平日に走る曜日</label>
+      <div class="chip-row" id="runplan-run-days"></div>
+      <label class="field-label">休む曜日</label>
+      <div class="chip-row" id="runplan-rest-days"></div>
+      <div class="btn-row">
+        <button class="btn" onclick="saveRunplanSchedule()">曜日を保存</button>
+      </div>
+      <div class="empty" id="runplan-sched-status"></div>
+    </div>
   </div>
 
-  <div class="card">
-    <div class="card-title">走る曜日</div>
-    <label class="field-label">平日に走る曜日</label>
-    <div class="chip-row" id="runplan-run-days"></div>
-    <label class="field-label">休む曜日</label>
-    <div class="chip-row" id="runplan-rest-days"></div>
-    <div class="btn-row">
-      <button class="btn" onclick="saveRunplanSchedule()">曜日を保存</button>
-    </div>
-    <div class="empty" id="runplan-sched-status"></div>
-  </div>
-
-  <div class="card card-accent">
-    <div class="card-title">次の4週間のプロンプト</div>
-    <div class="coach-text">目標レースと実力、カレンダーの予定から、AIに貼る指示文を作ります。</div>
-    <div class="btn-row" style="margin-top:14px">
-      <button class="btn btn-accent btn-block" id="runplan-gen-btn" onclick="generateRunplanPrompt()">プロンプトを作る</button>
-    </div>
-    <div id="runplan-result"></div>
-  </div>
+  <button class="btn btn-block" onclick="sendToBot('今日の予定は？')">予定を変更する（AIに相談）</button>
 </div>
 
 <!-- ============ 予定 連続登録フォーム ============ -->
 <div class="view" id="view-plan_add">
   <div class="top-nav">
     <span class="back" onclick="goTo('home')">←</span>
-    <span class="title">予定を追加</span>
+    <span class="title" id="plan-view-title">予定</span>
   </div>
 
+  <div class="chip-row" id="plan-mode-chips">
+    <div class="chip selected" data-mode="single" onclick="setPlanMode_('single')">1件追加</div>
+    <div class="chip" data-mode="import" onclick="setPlanMode_('import')">まとめて取り込み</div>
+  </div>
+
+  <div id="plan-mode-import" style="display:none">
+    <div class="card card-accent">
+      <div class="card-title">① 指示文を作る</div>
+      <div class="chip-row" id="import-kind-chips">
+        <div class="chip selected" data-kind="run" onclick="pickImportKind_('run')">ラン計画（4週間）</div>
+        <div class="chip" data-kind="general" onclick="pickImportKind_('general')">一般の予定</div>
+      </div>
+      <div class="coach-text" id="import-kind-note"></div>
+      <div class="btn-row" style="margin-top:14px">
+        <button class="btn btn-accent btn-block" id="runplan-gen-btn" onclick="generateImportPrompt()">指示文を作る</button>
+      </div>
+      <div id="runplan-result"></div>
+    </div>
+    <div class="card">
+      <div class="card-title">② 貼り付け・③ 結果</div>
+      <div class="empty">AIが返したJSONの取り込み（検証・予定への反映・メール報告）は、取り込み処理の実装後にここに出ます。</div>
+    </div>
+  </div>
+
+  <div id="plan-mode-single">
   <div class="card">
     <label class="field-label">カテゴリ</label>
     <div class="chip-row" id="plan-category-chips"><div class="empty">読み込み中…</div></div>
@@ -734,6 +748,7 @@ body.privacy .money { filter: blur(7px); user-select: none; }
 
     <label class="field-label">このリストに追加する品目</label>
     <div id="plan-shopping-draft-items"><div class="empty">まだ品目がありません</div></div>
+  </div>
   </div>
 </div>
 
@@ -991,7 +1006,7 @@ function goTo(screen) {
   currentScreen = screen;
 
   document.querySelectorAll('.nav-btn').forEach(function (btn) { btn.classList.remove('active'); });
-  var navBtn = document.getElementById('nav-' + (screen === 'runplan' ? 'run' : screen));
+  var navBtn = document.getElementById('nav-' + screen);
   if (navBtn) navBtn.classList.add('active');
 
   if (screen === 'home') loadHome();
@@ -1003,7 +1018,6 @@ function goTo(screen) {
   else if (screen === 'plan_add') initPlanAddForm();
   else if (screen === 'kakeibo') loadKakeibo();
   else if (screen === 'todo') loadTodo();
-  else if (screen === 'runplan') loadRunplan();
 }
 
 // ============================================================
@@ -1482,6 +1496,7 @@ function refreshShopping() {
 function loadRun() {
   spinHeaderRefresh_(true);
   withGas(function (data) { spinHeaderRefresh_(false); renderRun(data); }).getRunScreenData();
+  loadRunplan();
 }
 
 // ============================================================
@@ -1491,13 +1506,20 @@ var DOW_ORDER_ = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 var DOW_LABELS_ = { Mon: '月', Tue: '火', Wed: '水', Thu: '木', Fri: '金', Sat: '土', Sun: '日' };
 
 function loadRunplan() {
-  document.getElementById('runplan-result').innerHTML = '';
-  document.getElementById('runplan-tt-status').textContent = '';
-  document.getElementById('runplan-sched-status').textContent = '';
   withGas(function (s) { renderRunplanSettings_(s); }).getRunPlanSettings();
 }
 
+function toggleRunplanSettings_() {
+  var el = document.getElementById('runplan-settings');
+  el.style.display = el.style.display === 'none' ? 'block' : 'none';
+}
+
 function renderRunplanSettings_(s) {
+  var g = s.goal;
+  document.getElementById('runplan-goal-line').innerHTML = g
+    ? escapeHtml_(g.title) + '（' + escapeHtml_(g.raceDate) + '・あと' + g.daysToRace + '日・' + g.distanceKm + 'km'
+      + (g.targetTimeSec ? '・目標 ' + clockOf_(g.targetTimeSec) : '') + '）'
+    : '<div class="empty">' + escapeHtml_(s.goalNote || '目標レースが未登録です') + '</div>';
   var tt = s.recentTT;
   document.getElementById('runplan-tt-current').innerHTML = tt
     ? escapeHtml_(tt.distanceKm + 'km ' + tt.clock) + '（VDOT ' + tt.vdot + (tt.date ? '・' + escapeHtml_(tt.date) : '') + '）'
@@ -1577,11 +1599,11 @@ function generateRunplanPrompt() {
   out.innerHTML = '';
   callGas_('getRunPlanPrompt', [{}]).then(function (r) {
     btn.disabled = false;
-    btn.textContent = 'プロンプトを作り直す';
+    btn.textContent = '指示文を作り直す';
     renderRunplanResult_(r);
   }).catch(function (e) {
     btn.disabled = false;
-    btn.textContent = 'プロンプトを作る';
+    btn.textContent = '指示文を作る';
     out.innerHTML = '<div class="empty" style="color:var(--crit)">' + escapeHtml_((e && e.message) ? e.message : '作成に失敗しました') + '</div>';
   });
 }
@@ -1618,12 +1640,83 @@ function renderRunplanResult_(r) {
         + '<div class="row-sub tabular">' + fmtPace_(z.paceMinSec) + ' 〜 ' + fmtPace_(z.paceMaxSec) + '</div></div>';
     }).join('') + '</div>';
 
-  html += '<label class="field-label">AIに貼る指示文（' + r.promptText.length + '字）</label>'
+  html += promptBoxHtml_(r.promptText.length);
+  document.getElementById('runplan-result').innerHTML = html;
+  document.getElementById('runplan-prompt').value = r.promptText;
+}
+
+function promptBoxHtml_(length) {
+  return '<label class="field-label">AIに貼る指示文（' + length + '字）</label>'
     + '<textarea id="runplan-prompt" rows="8" readonly style="width:100%; padding:10px 12px; border-radius:10px; background:var(--surface-2); border:1px solid var(--line); color:var(--text); font-family:monospace; font-size:11px;"></textarea>'
     + '<div class="btn-row" style="margin-top:10px"><button class="btn btn-accent" onclick="copyRunplanPrompt()">コピー</button></div>'
     + '<div class="empty" id="runplan-copy-status"></div>';
-  document.getElementById('runplan-result').innerHTML = html;
-  document.getElementById('runplan-prompt').value = r.promptText;
+}
+
+// ------------------------------------------------------------
+// 予定タブ：1件追加／まとめて取り込み の切り替えと、取り込みの指示文作成
+// ------------------------------------------------------------
+var importKind_ = 'run';
+
+function setPlanMode_(mode) {
+  document.getElementById('plan-mode-single').style.display = mode === 'single' ? '' : 'none';
+  document.getElementById('plan-mode-import').style.display = mode === 'import' ? '' : 'none';
+  document.querySelectorAll('#plan-mode-chips .chip').forEach(function (el) {
+    el.classList.toggle('selected', el.getAttribute('data-mode') === mode);
+  });
+  if (mode === 'import') pickImportKind_(importKind_);
+}
+
+function openPlanAdd_(mode) {
+  goTo('plan_add');
+  setPlanMode_(mode);
+}
+
+// ランの「目標と実力」カードから、取り込みの①をラン計画で開く
+function openPlanImport_(kind) {
+  goTo('plan_add');
+  importKind_ = kind;
+  setPlanMode_('import');
+}
+
+function pickImportKind_(kind) {
+  importKind_ = kind;
+  document.querySelectorAll('#import-kind-chips .chip').forEach(function (el) {
+    el.classList.toggle('selected', el.getAttribute('data-kind') === kind);
+  });
+  document.getElementById('import-kind-note').textContent = kind === 'run'
+    ? '目標レースと実力、カレンダーの予定から、次の4週間の練習を組むための指示文を作ります。'
+    : 'ラン以外の予定を、取り込める形のJSONに直してもらうための指示文を作ります。';
+  document.getElementById('runplan-result').innerHTML = '';
+}
+
+function generateImportPrompt() {
+  if (importKind_ === 'run') generateRunplanPrompt(); else generateGeneralPrompt();
+}
+
+function generateGeneralPrompt() {
+  var btn = document.getElementById('runplan-gen-btn');
+  var out = document.getElementById('runplan-result');
+  btn.disabled = true;
+  btn.textContent = '作成中…';
+  out.innerHTML = '';
+  callGas_('getPlanImportPrompt', []).then(function (r) {
+    btn.disabled = false;
+    btn.textContent = '指示文を作り直す';
+    var html = '';
+    if (r.warnings && r.warnings.length) {
+      html += '<div style="margin-top:14px">' + r.warnings.map(function (w) {
+        return '<div class="empty" style="color:var(--warn)">⚠ ' + escapeHtml_(w) + '</div>';
+      }).join('') + '</div>';
+    }
+    html += '<div class="empty">末尾の「ユーザーの予定」の下に、変換したい予定を書き足してからAIに送ってください。</div>';
+    html += promptBoxHtml_(r.promptText.length);
+    out.innerHTML = html;
+    document.getElementById('runplan-prompt').value = r.promptText;
+  }).catch(function (e) {
+    btn.disabled = false;
+    btn.textContent = '指示文を作る';
+    out.innerHTML = '<div class="empty" style="color:var(--crit)">' + escapeHtml_((e && e.message) ? e.message : '作成に失敗しました') + '</div>';
+  });
 }
 
 function clockOf_(sec) {
@@ -1907,6 +2000,7 @@ function shopId_(instance, suffix) {
 }
 
 function initPlanAddForm() {
+  setPlanMode_('single');
   selectedCategory = null;
   shoppingDrafts_.plan = [];
   document.getElementById('plan-title').value = '';
