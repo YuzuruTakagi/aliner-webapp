@@ -630,7 +630,52 @@ body.privacy .money { filter: blur(7px); user-select: none; }
     <div id="run-plan-list"><div class="empty">読み込み中…</div></div>
   </div>
 
-  <button class="btn btn-accent btn-block" onclick="sendToBot('今日の予定は？')">予定を変更する</button>
+  <div class="btn-row">
+    <button class="btn btn-accent btn-block" onclick="sendToBot('今日の予定は？')">予定を変更する</button>
+    <button class="btn btn-block" onclick="goTo('runplan')">練習計画（プロンプト）を作る</button>
+  </div>
+</div>
+
+<!-- ============ 練習計画（生成Aのプロンプト作成） ============ -->
+<div class="view" id="view-runplan">
+  <div class="top-nav">
+    <span class="back" onclick="goTo('run')">←</span>
+    <span class="title">練習計画</span>
+  </div>
+
+  <div class="card">
+    <div class="card-title">今の実力</div>
+    <div class="coach-text" id="runplan-tt-current"><div class="empty">読み込み中…</div></div>
+    <label class="field-label">直近のレース/TTの距離（km）</label>
+    <input type="text" id="runplan-tt-dist" inputmode="decimal" placeholder="例：5、10、21.0975">
+    <label class="field-label">タイム（分:秒 または 時:分:秒）</label>
+    <input type="text" id="runplan-tt-time" inputmode="numeric" placeholder="例：21:30、1:39:59">
+    <div class="btn-row" style="margin-top:14px">
+      <button class="btn" onclick="saveRecentTT()">実力を保存</button>
+    </div>
+    <div class="empty" id="runplan-tt-status"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">走る曜日</div>
+    <label class="field-label">平日に走る曜日</label>
+    <div class="chip-row" id="runplan-run-days"></div>
+    <label class="field-label">休む曜日</label>
+    <div class="chip-row" id="runplan-rest-days"></div>
+    <div class="btn-row">
+      <button class="btn" onclick="saveRunplanSchedule()">曜日を保存</button>
+    </div>
+    <div class="empty" id="runplan-sched-status"></div>
+  </div>
+
+  <div class="card card-accent">
+    <div class="card-title">次の4週間のプロンプト</div>
+    <div class="coach-text">目標レースと実力、カレンダーの予定から、AIに貼る指示文を作ります。</div>
+    <div class="btn-row" style="margin-top:14px">
+      <button class="btn btn-accent btn-block" id="runplan-gen-btn" onclick="generateRunplanPrompt()">プロンプトを作る</button>
+    </div>
+    <div id="runplan-result"></div>
+  </div>
 </div>
 
 <!-- ============ 予定 連続登録フォーム ============ -->
@@ -946,7 +991,7 @@ function goTo(screen) {
   currentScreen = screen;
 
   document.querySelectorAll('.nav-btn').forEach(function (btn) { btn.classList.remove('active'); });
-  var navBtn = document.getElementById('nav-' + screen);
+  var navBtn = document.getElementById('nav-' + (screen === 'runplan' ? 'run' : screen));
   if (navBtn) navBtn.classList.add('active');
 
   if (screen === 'home') loadHome();
@@ -958,6 +1003,7 @@ function goTo(screen) {
   else if (screen === 'plan_add') initPlanAddForm();
   else if (screen === 'kakeibo') loadKakeibo();
   else if (screen === 'todo') loadTodo();
+  else if (screen === 'runplan') loadRunplan();
 }
 
 // ============================================================
@@ -1436,6 +1482,175 @@ function refreshShopping() {
 function loadRun() {
   spinHeaderRefresh_(true);
   withGas(function (data) { spinHeaderRefresh_(false); renderRun(data); }).getRunScreenData();
+}
+
+// ============================================================
+// 練習計画（生成Aのプロンプト作成）。計算はGAS、ここは入力と表示とコピーだけ
+// ============================================================
+var DOW_ORDER_ = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+var DOW_LABELS_ = { Mon: '月', Tue: '火', Wed: '水', Thu: '木', Fri: '金', Sat: '土', Sun: '日' };
+
+function loadRunplan() {
+  document.getElementById('runplan-result').innerHTML = '';
+  document.getElementById('runplan-tt-status').textContent = '';
+  document.getElementById('runplan-sched-status').textContent = '';
+  withGas(function (s) { renderRunplanSettings_(s); }).getRunPlanSettings();
+}
+
+function renderRunplanSettings_(s) {
+  var tt = s.recentTT;
+  document.getElementById('runplan-tt-current').innerHTML = tt
+    ? escapeHtml_(tt.distanceKm + 'km ' + tt.clock) + '（VDOT ' + tt.vdot + (tt.date ? '・' + escapeHtml_(tt.date) : '') + '）'
+    : '<div class="empty">未登録です。直近のレースやTTの結果を入れてください（未登録でも、デイリーログのVO2maxがあればそれを使います）</div>';
+  renderDowChips_('runplan-run-days', s.schedule.weekdayRunDays, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+  renderDowChips_('runplan-rest-days', s.schedule.restDays, DOW_ORDER_);
+}
+
+function renderDowChips_(containerId, selected, days) {
+  document.getElementById(containerId).innerHTML = days.map(function (d) {
+    return '<div class="chip' + (selected.indexOf(d) >= 0 ? ' selected' : '') + '" data-dow="' + d
+      + '" onclick="this.classList.toggle(\'selected\')">' + DOW_LABELS_[d] + '</div>';
+  }).join('');
+}
+
+function selectedDows_(containerId) {
+  return Array.prototype.map.call(
+    document.querySelectorAll('#' + containerId + ' .chip.selected'),
+    function (el) { return el.getAttribute('data-dow'); }
+  );
+}
+
+// "21:30" → 1290、"1:39:59" → 5999。不正なら null
+function parseClock_(str) {
+  var m = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/.exec(str);
+  if (!m) return null;
+  var a = Number(m[1]), b = Number(m[2]), c = m[3] === undefined ? null : Number(m[3]);
+  if (b > 59 || (c !== null && c > 59)) return null;
+  return c === null ? a * 60 + b : a * 3600 + b * 60 + c;
+}
+
+function fmtPace_(sec) {
+  return Math.floor(sec / 60) + ':' + ('0' + Math.round(sec % 60)).slice(-2);
+}
+
+function saveRecentTT() {
+  var status = document.getElementById('runplan-tt-status');
+  var dist = parseFloat(document.getElementById('runplan-tt-dist').value);
+  var sec = parseClock_(document.getElementById('runplan-tt-time').value.trim());
+  if (!(dist > 0) || sec === null || sec <= 0) {
+    status.textContent = '距離（例：5）とタイム（例：21:30）を入力してください';
+    return;
+  }
+  status.textContent = '保存中…';
+  callGas_('setRecentTT', [dist, sec, null]).then(function (r) {
+    status.textContent = 'VDOT ' + r.vdot + ' で保存しました';
+    document.getElementById('runplan-tt-dist').value = '';
+    document.getElementById('runplan-tt-time').value = '';
+    withGas(function (s) { renderRunplanSettings_(s); }).getRunPlanSettings();
+  }).catch(function (e) {
+    status.textContent = (e && e.message) ? e.message : '保存に失敗しました';
+  });
+}
+
+function saveRunplanSchedule() {
+  var status = document.getElementById('runplan-sched-status');
+  var run = selectedDows_('runplan-run-days');
+  var rest = selectedDows_('runplan-rest-days');
+  var overlap = run.filter(function (d) { return rest.indexOf(d) >= 0; });
+  if (overlap.length) {
+    status.textContent = '「走る」と「休む」で同じ曜日が選ばれています（' + overlap.map(function (d) { return DOW_LABELS_[d]; }).join('・') + '）';
+    return;
+  }
+  status.textContent = '保存中…';
+  callGas_('setRunPlanSchedule', [{ weekdayRunDays: run, restDays: rest }]).then(function () {
+    status.textContent = '保存しました';
+  }).catch(function (e) {
+    status.textContent = (e && e.message) ? e.message : '保存に失敗しました';
+  });
+}
+
+function generateRunplanPrompt() {
+  var btn = document.getElementById('runplan-gen-btn');
+  var out = document.getElementById('runplan-result');
+  btn.disabled = true;
+  btn.textContent = '作成中…（カレンダーとNotionを読んでいます）';
+  out.innerHTML = '';
+  callGas_('getRunPlanPrompt', [{}]).then(function (r) {
+    btn.disabled = false;
+    btn.textContent = 'プロンプトを作り直す';
+    renderRunplanResult_(r);
+  }).catch(function (e) {
+    btn.disabled = false;
+    btn.textContent = 'プロンプトを作る';
+    out.innerHTML = '<div class="empty" style="color:var(--crit)">' + escapeHtml_((e && e.message) ? e.message : '作成に失敗しました') + '</div>';
+  });
+}
+
+function renderRunplanResult_(r) {
+  var inp = r.input;
+  var html = '';
+  if (r.warnings && r.warnings.length) {
+    html += '<div style="margin-top:14px">' + r.warnings.map(function (w) {
+      return '<div class="empty" style="color:var(--warn)">⚠ ' + escapeHtml_(w) + '</div>';
+    }).join('') + '</div>';
+  }
+
+  var rows = [];
+  rows.push(['目標', inp.goal.title + '（' + inp.goal.raceDate + '・' + inp.goal.distanceKm + 'km'
+    + (inp.goal.targetTimeSec ? '・' + clockOf_(inp.goal.targetTimeSec) : '') + '）']);
+  rows.push(['実力', 'VDOT ' + inp.fitness.vdot + '（' + inp.fitness.source + '）']);
+  var wp = inp.block.weekPlans.map(function (w) {
+    return w.weeklyKm + 'km' + (w.isDeload ? '(回復)' : '');
+  }).join(' → ');
+  rows.push(['期間', inp.block.startDate + ' から ' + inp.block.weeks + '週（' + inp.block.phase + '）']);
+  rows.push(['週の距離', wp]);
+  if (inp.block.checkpointTT) rows.push(['TT', inp.block.checkpointWeek + '週目に' + inp.block.checkpointTT.distanceKm + 'km']);
+  html += '<div style="margin-top:14px">' + rows.map(function (x) {
+    return '<div class="list-row"><div class="row-main"><div class="row-sub">' + escapeHtml_(x[0]) + '</div>'
+      + '<div class="row-title">' + escapeHtml_(x[1]) + '</div></div></div>';
+  }).join('') + '</div>';
+
+  var order = ['回復', '持久走', 'ペース走', '閾値走', 'インターバル', 'ロング走', 'レース'];
+  html += '<label class="field-label">強度ごとのペース帯（/km）</label><div>'
+    + order.filter(function (k) { return inp.zones[k]; }).map(function (k) {
+      var z = inp.zones[k];
+      return '<div class="list-row"><div class="row-main"><div class="row-title">' + k + '</div></div>'
+        + '<div class="row-sub tabular">' + fmtPace_(z.paceMinSec) + ' 〜 ' + fmtPace_(z.paceMaxSec) + '</div></div>';
+    }).join('') + '</div>';
+
+  html += '<label class="field-label">AIに貼る指示文（' + r.promptText.length + '字）</label>'
+    + '<textarea id="runplan-prompt" rows="8" readonly style="width:100%; padding:10px 12px; border-radius:10px; background:var(--surface-2); border:1px solid var(--line); color:var(--text); font-family:monospace; font-size:11px;"></textarea>'
+    + '<div class="btn-row" style="margin-top:10px"><button class="btn btn-accent" onclick="copyRunplanPrompt()">コピー</button></div>'
+    + '<div class="empty" id="runplan-copy-status"></div>';
+  document.getElementById('runplan-result').innerHTML = html;
+  document.getElementById('runplan-prompt').value = r.promptText;
+}
+
+function clockOf_(sec) {
+  var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.round(sec % 60);
+  var p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return h > 0 ? h + ':' + p(m) + ':' + p(s) : m + ':' + p(s);
+}
+
+// LINE内ブラウザでは navigator.clipboard が使えないことがあるため、textareaを選択する方式に落とす
+function copyRunplanPrompt() {
+  var ta = document.getElementById('runplan-prompt');
+  var status = document.getElementById('runplan-copy-status');
+  function fallback() {
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, ta.value.length);
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    status.textContent = ok ? 'コピーしました' : '選択しました。長押ししてコピーしてください';
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(ta.value).then(function () {
+      status.textContent = 'コピーしました';
+    }, fallback);
+  } else {
+    fallback();
+  }
 }
 
 // ============================================================
