@@ -547,6 +547,10 @@ body.privacy .money { filter: blur(7px); user-select: none; }
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
       ToDo
     </button>
+    <button class="quick-btn" onclick="goTo('balance')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V10"/><path d="M12 21V3"/><path d="M20 21v-7"/></svg>
+      バランス
+    </button>
   </div>
 </div>
 
@@ -793,6 +797,23 @@ body.privacy .money { filter: blur(7px); user-select: none; }
   </div>
 </div>
 
+<!-- ============ バランス（7つの習慣：重要度×緊急度／4次元。★2026-11-27新設） ============ -->
+<div class="view" id="view-balance">
+  <div class="top-nav">
+    <span class="back" onclick="goTo('home')">←</span>
+    <span class="title">バランス</span>
+  </div>
+
+  <div class="card">
+    <div class="daytype-row" id="balance-period-buttons">
+      <div class="daytype-btn selected" data-period="week" onclick="loadBalance('week')">今週</div>
+      <div class="daytype-btn" data-period="month" onclick="loadBalance('month')">今月</div>
+    </div>
+  </div>
+
+  <div id="balance-body"><div class="empty">読み込み中…</div></div>
+</div>
+
 <!-- ============ 下部ナビ（常時固定。記録・家計簿は専用画面ができたら追加） ============ -->
 <nav class="bottom-nav">
   <button class="nav-btn" id="nav-home" onclick="goTo('home')">
@@ -1027,6 +1048,7 @@ function goTo(screen) {
   else if (screen === 'plan_add') initPlanAddForm();
   else if (screen === 'kakeibo') loadKakeibo();
   else if (screen === 'todo') loadTodo();
+  else if (screen === 'balance') loadBalance('week');
 }
 
 // ============================================================
@@ -2091,6 +2113,62 @@ function renderKakeiboAiBlock_(id, label, text) {
 
 function toggleKakeiboAi_(id) {
   document.getElementById(id).classList.toggle('open');
+}
+
+// ============================================================
+// バランス（7つの習慣：重要度×緊急度／4次元。★2026-11-27新設）
+// ============================================================
+var QUADRANT_LABELS_ = {
+  I: '第I領域（緊急・重要）',
+  II: '第II領域（重要・緊急じゃない）',
+  III: '第III領域（緊急・重要じゃない）',
+  IV: '第IV領域（どちらでもない）'
+};
+var DIMENSION_LABELS_ = { '肉体': '肉体', '知性': '知性', '社会情緒': '社会情緒', '霊性': '霊性' };
+
+function loadBalance(period) {
+  document.querySelectorAll('#balance-period-buttons .daytype-btn').forEach(function (btn) {
+    btn.classList.toggle('selected', btn.getAttribute('data-period') === period);
+  });
+  document.getElementById('balance-body').innerHTML = '<div class="empty">読み込み中…</div>';
+  withGas(renderBalance).getBalanceSummary(period);
+}
+
+function renderBalance(data) {
+  var body = document.getElementById('balance-body');
+  if (!data || data.totalCount === 0) {
+    body.innerHTML = '<div class="empty">この期間の実績がまだありません（' + (data ? data.rangeLabel : '') + '）</div>';
+    return;
+  }
+
+  var maxQuadrant = Math.max(1, data.quadrants.I, data.quadrants.II, data.quadrants.III, data.quadrants.IV);
+  var quadrantRows = ['I', 'II', 'III', 'IV'].map(function (key) {
+    var count = data.quadrants[key];
+    var pct = Math.round(count / maxQuadrant * 100);
+    return '<div class="cat-row">'
+      + '<div class="cat-top"><span class="name">' + QUADRANT_LABELS_[key] + '</span><span class="amt tabular">' + count + '件</span></div>'
+      + '<div class="cat-bar-track"><div class="cat-bar-fill" style="width:' + pct + '%"></div></div>'
+      + '</div>';
+  }).join('');
+
+  var maxDimension = Math.max(1, data.dimensions['肉体'], data.dimensions['知性'], data.dimensions['社会情緒'], data.dimensions['霊性']);
+  var dimensionRows = ['肉体', '知性', '社会情緒', '霊性'].map(function (key) {
+    var count = data.dimensions[key];
+    var pct = Math.round(count / maxDimension * 100);
+    return '<div class="cat-row">'
+      + '<div class="cat-top"><span class="name">' + DIMENSION_LABELS_[key] + '</span><span class="amt tabular">' + count + '件</span></div>'
+      + '<div class="cat-bar-track"><div class="cat-bar-fill" style="width:' + pct + '%"></div></div>'
+      + '</div>';
+  }).join('');
+
+  var zeroNote = data.zeroDimensions.length > 0
+    ? '<p class="balance-caption">今の期間、「' + data.zeroDimensions.join('・') + '」の時間がゼロでした</p>'
+    : '<p class="balance-caption">4次元すべてに多少は時間を使えています</p>';
+
+  var html = '';
+  html += '<section class="card"><p class="card-label">重要度×緊急度（' + data.rangeLabel + '・全' + data.totalCount + '件）</p>' + quadrantRows + '</section>';
+  html += '<section class="card"><p class="card-label">4次元（刃を研ぐ）</p>' + dimensionRows + zeroNote + '</section>';
+  body.innerHTML = html;
 }
 
 // ============================================================
